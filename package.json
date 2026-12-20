@@ -1,8 +1,8 @@
 {
   "name": "@wackearl/beszel-mcp",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
-  "description": "MCP server for the Beszel system/container monitoring tool, with write tools for alerts and notification webhooks (fork of weeebdev/beszel-mcp)",
+  "description": "MCP server for the Beszel monitoring hub: systems, containers, stats, systemd, SMART, ZFS, Proxmox, network monitors, alerts, quiet hours and notifications (fork of weeebdev/beszel-mcp)",
   "type": "module",
   "main": "dist/index.js",
   "bin": {
@@ -13,6 +13,7 @@
   ],
   "scripts": {
     "build": "tsc",
+    "prepare": "tsc",
     "dev": "tsx src/index.ts",
     "start": "node dist/index.js",
     "inspect": "npx -y @modelcontextprotocol/inspector tsx src/index.ts",
@@ -26,14 +27,17 @@
     "beszel",
     "monitoring",
     "pocketbase",
-    "alerts"
+    "alerts",
+    "proxmox",
+    "systemd",
+    "docker"
   ],
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/WackEarl/beszel-mcp.git"
+    "url": "git+https://github.com/pawfox/beszel-mcp.git"
   },
-  "homepage": "https://github.com/WackEarl/beszel-mcp#readme",
+  "homepage": "https://github.com/pawfox/beszel-mcp#readme",
   "engines": {
     "node": ">=18.0.0"
   },

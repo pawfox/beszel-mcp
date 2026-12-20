@@ -5,7 +5,8 @@ import { ToolError } from "./errors.js";
  *
  * Source of truth (henrygd/beszel):
  * - names: select field `name` in internal/migrations/0_collections_snapshot_0_20_0.go
- *   plus NetworkMonitorCert from internal/migrations/1791926360_network_monitor_cert_alert.go
+ *   plus NetworkMonitorCert from internal/migrations/1791926360_network_monitor_cert_alert.go,
+ *   Inodes from 1791955800_alerts_inodes.go and Reboot from 1797606010_alerts_reboot.go
  * - semantics and units: internal/alerts/alerts_system.go (HandleSystemAlerts),
  *   internal/alerts/alerts_status.go, internal/site/src/lib/alerts.ts (alertInfo)
  * - network monitor thresholds: internal/alerts/alerts_network_monitors.go
@@ -70,6 +71,14 @@ export const ALERT_TYPES = {
   },
   Disk: {
     summary: "usage of any disk above value percent",
+    unit: "%",
+    hasThreshold: true,
+    hasDuration: true,
+    low: 0,
+    high: 100,
+  },
+  Inodes: {
+    summary: "inode usage of any filesystem above value percent",
     unit: "%",
     hasThreshold: true,
     hasDuration: true,
@@ -166,6 +175,12 @@ export const ALERT_TYPES = {
     lowInclusive: true,
     high: 365,
     integerValue: true,
+  },
+  Reboot: {
+    summary: "the system restarts (no value, no min)",
+    unit: "",
+    hasThreshold: false,
+    hasDuration: false,
   },
 } as const satisfies Record<string, AlertTypeInfo>;
 

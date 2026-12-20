@@ -21,13 +21,13 @@ import { type BeszelWriteClient, getWriteClient } from "./write-client.js";
  * destructive because they discard stored data.
  */
 
-const recordId = z
+export const recordId = z
   .string()
   .regex(/^[a-z0-9]{15}$/, "must be a 15 character Beszel record id");
 
-const alertName = z.enum(ALERT_NAMES);
+export const alertName = z.enum(ALERT_NAMES);
 
-const systemRef = z
+export const systemRef = z
   .string()
   .min(1)
   .max(100)
@@ -36,26 +36,26 @@ const systemRef = z
       "A name that matches more than one system is rejected.",
   );
 
-const valueField = z
+export const valueField = z
   .number()
   .finite()
   .describe(
-    "Threshold. Unit depends on the alert type (percent for CPU/Memory/Disk/GPU/Battery, " +
+    "Threshold. Unit depends on the alert type (percent for CPU/Memory/Disk/Inodes/GPU/Battery, " +
       "MB/s for Bandwidth, degrees Celsius for Temperature, load for LoadAvg*, days for NetworkMonitorCert). " +
-      "Omit for Status, ContainerHealth and SystemdFailed.",
+      "Omit for Status, ContainerHealth, SystemdFailed and Reboot.",
   );
 
-const minField = z
+export const minField = z
   .number()
   .int()
   .min(1)
   .max(60)
   .describe(
     "Minutes the condition must hold before Beszel notifies (1-60). " +
-      "Defaults to 10 on create, like the Beszel web UI. Omit for SystemdFailed, NetworkMonitorLoss and NetworkMonitorCert.",
+      "Defaults to 10 on create, like the Beszel web UI. Omit for SystemdFailed, Reboot, NetworkMonitorLoss and NetworkMonitorCert.",
   );
 
-const dryRunField = z
+export const dryRunField = z
   .boolean()
   .default(false)
   .describe(
@@ -83,7 +83,7 @@ function errorResult(message: string) {
  * are scrubbed of the account password, the session token and any webhook URL
  * seen so far, as a second line of defence behind the errors' own wording.
  */
-async function guarded(
+export async function guarded(
   extraSecrets: string[],
   operation: (
     client: BeszelWriteClient,

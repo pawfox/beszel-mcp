@@ -57,7 +57,7 @@ function clip(text: string, max = 60): string {
 
 const MAX_SYSTEM_PAGES = 10;
 
-async function listSystems(client: BeszelWriteClient): Promise<SystemRef[]> {
+export async function listSystems(client: BeszelWriteClient): Promise<SystemRef[]> {
   const systems: SystemRef[] = [];
   for (let page = 1; page <= MAX_SYSTEM_PAGES; page++) {
     const result = await client.list(
@@ -77,7 +77,7 @@ async function listSystems(client: BeszelWriteClient): Promise<SystemRef[]> {
   return systems;
 }
 
-function describeSystem(system: SystemRef): string {
+export function describeSystem(system: SystemRef): string {
   return `"${clip(system.name, 40)}" (id ${system.id})`;
 }
 
@@ -400,4 +400,234 @@ export async function deleteAlert(
   }
   await client.remove("alerts", current.id, "delete the alert");
   return { deleted: target };
+}
+
+export interface BulkAlertInput {
+  systems?: string[] | undefined;
+  allSystems: boolean;
+  name: AlertName;
+  value?: number | undefined;
+  min?: number | undefined;
+  overwrite: boolean;
+  dryRun: boolean;
+}
+
+async function resolveSystems(
+  client: BeszelWriteClient,
+  refs: string[] | undefined,
+  allSystems: boolean,
+): Promise<SystemRef[]> {
+  if (allSystems === (refs !== undefined && refs.length > 0)) {
+    throw new ToolError(
+      "Pass either systems (ids or names) or all_systems: true, not both and not neither.",
+    );
+  }
+  if (allSystems) {
+    const systems = await listSystems(client);
+    if (systems.length === 0) {
+      throw new ToolError("This account can see no systems.");
+    }
+    return systems;
+  }
+  const resolved: SystemRef[] = [];
+  for (const ref of refs ?? []) {
+    const system = await resolveSystem(client, ref);
+    if (!resolved.some((s) => s.id === system.id)) {
+      resolved.push(system);
+    }
+  }
+  return resolved;
+}
+
+async function ownAlertsByName(
+  client: BeszelWriteClient,
+  userId: string,
+  name: AlertName,
+): Promise<StoredAlert[]> {
+  const stored: StoredAlert[] = [];
+  for (let page = 1; page <= MAX_SYSTEM_PAGES; page++) {
+    const result = await client.list(
+      "alerts",
+      {
+        filter: `user='${userId}' && name='${name}'`,
+        fields: ALERT_FIELDS,
+        page,
+        perPage: 200,
+      },
+      "look up alerts",
+    );
+    stored.push(...result.items.map(toStored));
+    if (page >= result.totalPages) {
+      break;
+    }
+  }
+  return stored;
+}
+
+export async function bulkSetAlerts(
+  client: BeszelWriteClient,
+  input: BulkAlertInput,
+): Promise<Record<string, unknown>> {
+  const settings = resolveAlertSettings(input.name, input.value, input.min);
+  const userId = await client.authenticate();
+  const systems = await resolveSystems(client, input.systems, input.allSystems);
+  const existing = await ownAlertsByName(client, userId, input.name);
+
+  const plan = systems.map((system) => {
+    const current = existing.find((a) => a.system === system.id);
+    let action: "create" | "overwrite" | "skip" | "unchanged" = "create";
+    if (current) {
+      if (current.value === settings.value && current.min === settings.min) {
+        action = "unchanged";
+      } else {
+        action = input.overwrite ? "overwrite" : "skip";
+      }
+    }
+    return {
+      system,
+      action,
+      ...(current ? { current: { value: current.value, min: current.min } } : {}),
+    };
+  });
+
+  const summary = {
+    name: input.name,
+    ...settings,
+    overwrite: input.overwrite,
+    systems: plan,
+  };
+  if (!plan.some((p) => p.action === "create" || p.action === "overwrite")) {
+    return { changed: false, ...summary, note: "Nothing to create or change." };
+  }
+  if (input.dryRun) {
+    return { dry_run: true, ...summary };
+  }
+  await client.beszel("POST", "user-alerts", "set alerts on several systems", {
+    body: {
+      name: input.name,
+      value: settings.value,
+      min: settings.min,
+      systems: systems.map((s) => s.id),
+      overwrite: input.overwrite,
+    },
+  });
+  return { changed: true, ...summary };
+}
+
+export interface BulkDeleteInput {
+  systems?: string[] | undefined;
+  allSystems: boolean;
+  name: AlertName;
+  dryRun: boolean;
+}
+
+export async function bulkDeleteAlerts(
+  client: BeszelWriteClient,
+  input: BulkDeleteInput,
+): Promise<Record<string, unknown>> {
+  const userId = await client.authenticate();
+  const systems = await resolveSystems(client, input.systems, input.allSystems);
+  const existing = await ownAlertsByName(client, userId, input.name);
+  const targets = systems
+    .map((system) => ({
+      system,
+      alert: existing.find((a) => a.system === system.id),
+    }))
+    .filter((t) => t.alert !== undefined)
+    .map((t) => view(t.alert as StoredAlert, [t.system]));
+
+  if (targets.length === 0) {
+    return { deleted: 0, name: input.name, note: "None of these systems has such an alert." };
+  }
+  if (input.dryRun) {
+    return { dry_run: true, would_delete: targets };
+  }
+  const result = await client.beszel(
+    "DELETE",
+    "user-alerts",
+    "delete alerts on several systems",
+    { body: { name: input.name, systems: targets.map((t) => t.system.id) } },
+  );
+  return {
+    deleted: typeof result.count === "number" ? result.count : targets.length,
+    alerts: targets,
+  };
+}
+
+export interface HistoryDeleteInput {
+  ids?: string[] | undefined;
+  clearResolved: boolean;
+  system?: string | undefined;
+  dryRun: boolean;
+}
+
+const MAX_HISTORY_DELETE = 500;
+
+export async function deleteAlertHistory(
+  client: BeszelWriteClient,
+  input: HistoryDeleteInput,
+): Promise<Record<string, unknown>> {
+  const hasIds = input.ids !== undefined && input.ids.length > 0;
+  if (hasIds === input.clearResolved) {
+    throw new ToolError(
+      "Pass either ids, or clear_resolved: true (optionally with system), not both and not neither.",
+    );
+  }
+  if (hasIds && input.system !== undefined) {
+    throw new ToolError("system can only be used together with clear_resolved.");
+  }
+  for (const id of input.ids ?? []) {
+    if (!RECORD_ID.test(id)) {
+      throw new ToolError("Every id must be an alert history id as shown by list_alert_history.");
+    }
+  }
+  const userId = await client.authenticate();
+
+  let filter = `user='${userId}'`;
+  if (hasIds) {
+    filter += ` && (${(input.ids ?? []).map((id) => `id='${id}'`).join(" || ")})`;
+  } else {
+    filter += " && resolved != ''";
+    if (input.system !== undefined) {
+      const system = await resolveSystem(client, input.system);
+      filter += ` && system='${system.id}'`;
+    }
+  }
+
+  const found = await client.list(
+    "alerts_history",
+    { filter, fields: "id,system,name,value,created,resolved", perPage: MAX_HISTORY_DELETE },
+    "look up alert history",
+  );
+  const items = found.items;
+  if (hasIds) {
+    const missing = (input.ids ?? []).filter((id) => !items.some((i) => i.id === id));
+    if (missing.length > 0) {
+      throw new ToolError(
+        `No alert history entry with id ${missing.slice(0, 5).join(", ")} exists for this account; nothing was deleted.`,
+      );
+    }
+  }
+  if (items.length === 0) {
+    return { deleted: 0, note: "No matching alert history entries." };
+  }
+  if (input.dryRun) {
+    return {
+      dry_run: true,
+      would_delete: items.length,
+      more_remaining: found.totalItems > items.length,
+      entries: items,
+    };
+  }
+  let deleted = 0;
+  for (const item of items) {
+    if (typeof item.id === "string") {
+      await client.remove("alerts_history", item.id, "delete alert history");
+      deleted += 1;
+    }
+  }
+  return {
+    deleted,
+    more_remaining: found.totalItems > items.length,
+  };
 }

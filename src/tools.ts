@@ -1,10 +1,14 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
+import { statsType } from "./extra-read-tools.js";
 import {
   ensureAuthenticated,
   getClient,
 } from "./pocketbase-client.js";
+
+const SYSTEM_ID = /^[a-z0-9]{15}$/;
+const CONTAINER_ID = /^[a-fA-F0-9]{12,64}$/;
 
 const paginationSchema = {
   page: z
@@ -175,9 +179,14 @@ export function registerTools(server: McpServer): void {
     {
       title: "Query System Statistics",
       description:
-        "Query time-series statistics for a specific system (CPU, memory, disk, network).",
+        "Query time-series statistics for a specific system (CPU, memory, disk, network, temperatures, GPU, load). " +
+        "Pass type to pick one resolution; without it records of every resolution are mixed.",
       inputSchema: z.object({
-        system_id: z.string().describe("The system ID to query statistics for"),
+        system_id: z
+          .string()
+          .regex(SYSTEM_ID, "must be a 15 character system id from list_systems")
+          .describe("The system ID to query statistics for"),
+        type: statsType.optional(),
         start_time: z
           .string()
           .optional()
@@ -195,11 +204,14 @@ export function registerTools(server: McpServer): void {
         openWorldHint: true,
       },
     },
-    async ({ system_id, start_time, end_time, page, per_page }) => {
+    async ({ system_id, type, start_time, end_time, page, per_page }) => {
       const client = getClient();
       await ensureAuthenticated(client);
 
       const filters = [`system = '${system_id}'`];
+      if (type) {
+        filters.push(`type = '${type}'`);
+      }
       const timeFilter = client.buildTimeFilter("created", start_time, end_time);
       if (timeFilter) {
         filters.push(timeFilter);
@@ -221,11 +233,26 @@ export function registerTools(server: McpServer): void {
     {
       title: "Query Container Statistics",
       description:
-        "Query time-series statistics for a specific container (CPU, memory, network).",
+        "Query time-series statistics (CPU %, memory MB, network bytes) of the containers of a system. " +
+        "Beszel stores one record per system and interval holding every container; pass container_id or container_name " +
+        "to keep only that container in each record. With only container_id the system is looked up.",
       inputSchema: z.object({
+        system_id: z
+          .string()
+          .regex(SYSTEM_ID, "must be a 15 character system id from list_systems")
+          .optional()
+          .describe("The system whose containers to query"),
         container_id: z
           .string()
-          .describe("The container ID to query statistics for"),
+          .regex(CONTAINER_ID, "must be a container id (12 or more hex characters)")
+          .optional()
+          .describe("Container id as shown by list_containers"),
+        container_name: z
+          .string()
+          .max(200)
+          .optional()
+          .describe("Container name; keeps only this container in each record"),
+        type: statsType.optional(),
         start_time: z
           .string()
           .optional()
@@ -243,24 +270,65 @@ export function registerTools(server: McpServer): void {
         openWorldHint: true,
       },
     },
-    async ({ container_id, start_time, end_time, page, per_page }) => {
+    async ({
+      system_id,
+      container_id,
+      container_name,
+      type,
+      start_time,
+      end_time,
+      page,
+      per_page,
+    }) => {
       const client = getClient();
       await ensureAuthenticated(client);
 
-      const filters = [`container = '${container_id}'`];
+      let systemId = system_id;
+      let name = container_name;
+      if (container_id) {
+        const found = await client.getList("containers", {
+          perPage: 1,
+          filter: `id = '${container_id.slice(0, 12).toLowerCase()}'`,
+        });
+        const container = found.items[0];
+        if (!container) {
+          throw new Error(
+            "No container with that id. Use list_containers to see container ids.",
+          );
+        }
+        systemId ??= String(container.system);
+        name ??= String(container.name);
+      }
+      if (!systemId) {
+        throw new Error("Pass system_id, or container_id to look the system up.");
+      }
+
+      const filters = [`system = '${systemId}'`];
+      if (type) {
+        filters.push(`type = '${type}'`);
+      }
       const timeFilter = client.buildTimeFilter("created", start_time, end_time);
       if (timeFilter) {
         filters.push(timeFilter);
       }
 
-      return toolResult(
-        await client.getList("container_stats", {
-          page,
-          perPage: per_page,
-          filter: filters.join(" && "),
-          sort: "-created",
-        }),
-      );
+      const result = await client.getList("container_stats", {
+        page,
+        perPage: per_page,
+        filter: filters.join(" && "),
+        sort: "-created",
+      });
+
+      if (name) {
+        result.items = result.items.map((item) => ({
+          ...item,
+          stats: Array.isArray(item.stats)
+            ? (item.stats as { n?: unknown }[]).filter((s) => s.n === name)
+            : item.stats,
+        }));
+      }
+
+      return toolResult({ container: name ?? null, ...result });
     },
   );
 }

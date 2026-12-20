@@ -2,6 +2,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
+import { registerExtraReadTools } from "../src/extra-read-tools.js";
+import { registerManageTools } from "../src/manage-tools.js";
 import { registerTools } from "../src/tools.js";
 import { registerWriteTools } from "../src/write-tools.js";
 import { resetWriteClient } from "../src/write-client.js";
@@ -32,11 +34,14 @@ export async function startHarness(
     "BESZEL_PASSWORD",
     "password" in options ? options.password : PASSWORD,
   );
+  delete process.env.BESZEL_TOKEN;
   resetWriteClient();
 
   const server = new McpServer({ name: "test", version: "0" });
   registerTools(server);
   registerWriteTools(server);
+  registerExtraReadTools(server);
+  registerManageTools(server);
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await server.connect(serverSide);
   const client = new Client({ name: "test-client", version: "0" });

@@ -14,17 +14,35 @@ export interface PaginatedResult<T = Record<string, unknown>> {
   items: T[];
 }
 
+const SESSION_REUSE_MS = 30 * 60 * 1000;
+
 export class PocketBaseClient {
   private token: string | null = null;
+  private loggedInAt = 0;
 
   constructor(
     private readonly baseUrl: string,
     private readonly email?: string,
     private readonly password?: string,
-  ) {}
+    private readonly apiKey?: string,
+  ) {
+    if (apiKey) {
+      this.token = apiKey;
+    }
+  }
 
-  async authenticate(): Promise<void> {
+  async authenticate(force = false): Promise<void> {
+    if (this.apiKey) {
+      return;
+    }
     if (!this.email || !this.password) {
+      return;
+    }
+    if (
+      !force &&
+      this.token &&
+      Date.now() - this.loggedInAt < SESSION_REUSE_MS
+    ) {
       return;
     }
 
@@ -41,12 +59,14 @@ export class PocketBaseClient {
     );
 
     if (!response.ok) {
-      const text = await response.text();
-      throw new Error(`Failed to authenticate with PocketBase: ${text}`);
+      throw new Error(
+        `Failed to authenticate with Beszel (HTTP ${response.status}). Check BESZEL_EMAIL and BESZEL_PASSWORD.`,
+      );
     }
 
     const data = (await response.json()) as { token?: string };
     this.token = data.token ?? null;
+    this.loggedInAt = Date.now();
   }
 
   private getHeaders(): Record<string, string> {
@@ -82,9 +102,15 @@ export class PocketBaseClient {
 
     const url = `${this.baseUrl}/api/collections/${collection}/records?${searchParams}`;
 
-    const response = await fetch(url, {
+    let response = await fetch(url, {
       headers: this.getHeaders(),
     });
+
+    if (response.status === 401 && !this.apiKey && this.email && this.password) {
+      await response.text().catch(() => "");
+      await this.authenticate(true);
+      response = await fetch(url, { headers: this.getHeaders() });
+    }
 
     if (!response.ok) {
       const text = await response.text();
@@ -102,14 +128,22 @@ export class PocketBaseClient {
     const filters: string[] = [];
 
     if (startTime) {
-      filters.push(`${field} >= '${startTime}'`);
+      filters.push(`${field} >= '${toPocketBaseDate(startTime, "start_time")}'`);
     }
     if (endTime) {
-      filters.push(`${field} <= '${endTime}'`);
+      filters.push(`${field} <= '${toPocketBaseDate(endTime, "end_time")}'`);
     }
 
     return filters.join(" && ");
   }
+}
+
+function toPocketBaseDate(value: string, field: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    throw new Error(`${field} must be an ISO 8601 date-time.`);
+  }
+  return date.toISOString().replace("T", " ");
 }
 
 let client: PocketBaseClient | null = null;
@@ -130,6 +164,7 @@ export function getClient(): PocketBaseClient {
     baseUrl.replace(/\/$/, ""),
     process.env.BESZEL_EMAIL,
     process.env.BESZEL_PASSWORD,
+    process.env.BESZEL_TOKEN || undefined,
   );
 
   return client;
@@ -138,7 +173,5 @@ export function getClient(): PocketBaseClient {
 export async function ensureAuthenticated(
   pbClient: PocketBaseClient,
 ): Promise<void> {
-  if (process.env.BESZEL_EMAIL && process.env.BESZEL_PASSWORD) {
-    await pbClient.authenticate();
-  }
+  await pbClient.authenticate();
 }

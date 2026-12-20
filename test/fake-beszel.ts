@@ -33,6 +33,8 @@ const ALERT_NAMES = [
   "CPUSteal",
   "NetworkMonitorLoss",
   "NetworkMonitorCert",
+  "Inodes",
+  "Reboot",
 ];
 
 type Rec = Record<string, unknown> & { id: string };

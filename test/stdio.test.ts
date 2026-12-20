@@ -5,6 +5,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { EMAIL, FakeBeszel, PASSWORD } from "./fake-beszel.js";
+import { READ_TOOLS, WRITE_TOOLS } from "./tool-names.js";
 
 /**
  * Starts the built server (`node dist/index.js`, the command a gateway runs)
@@ -41,18 +42,7 @@ describe("built server over stdio", () => {
   it("lists the read and write tools", async () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(
-      [
-        "alert_create",
-        "alert_delete",
-        "alert_update",
-        "list_alert_history",
-        "list_alerts",
-        "list_containers",
-        "list_systems",
-        "query_container_stats",
-        "query_system_stats",
-        "webhook_set",
-      ],
+      [...READ_TOOLS, ...WRITE_TOOLS].sort(),
     );
   });
 
