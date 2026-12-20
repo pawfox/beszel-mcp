@@ -157,7 +157,13 @@ npx -y github:pawfox/beszel-mcp
 npx -y github:pawfox/beszel-mcp#<sha-or-tag>
 ```
 
-`dist/` is not committed: npm runs the `prepare` script (`tsc`) when it installs from Git, so the first `npx` start takes a little longer. The start command npx runs is `node dist/index.js`, over stdio.
+The compiled `dist/` is committed, so no build step runs on install (CI checks that it is up to date). The start command npx runs is `node dist/index.js`, over stdio.
+
+If your client starts servers without access to `git` or your SSH keys (some desktop apps do), install from the tarball instead, which needs neither:
+
+```bash
+npx -y https://github.com/pawfox/beszel-mcp/archive/refs/heads/main.tar.gz
+```
 
 ### Cursor / Claude Desktop / MCP gateways
 
@@ -181,7 +187,7 @@ npx -y github:pawfox/beszel-mcp#<sha-or-tag>
 
 ```bash
 npm install
-npm run build        # compiles src/ to dist/ (also runs on npm install)
+npm run build        # compiles src/ to dist/ -- commit the result
 npm run typecheck
 npm test             # builds, then runs vitest against a fake Beszel server
 npm run dev          # run from source with tsx
