@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 import { resolveSystem } from "./alerts-service.js";
+import { decodeSystem, slimRecord } from "./decode.js";
 import { ToolError } from "./errors.js";
 import { heartbeatStatus } from "./manage-service.js";
 import { getNotificationSettings } from "./notifications.js";
@@ -216,7 +217,7 @@ export function registerExtraReadTools(server: McpServer): void {
     {
       title: "Get Beszel System",
       description:
-        "Full record of one system (status, agent info, current usage) together with its hardware and OS details.",
+        "One system's status and current usage (decoded) together with its hardware and OS details.",
       inputSchema: z.object({ system: systemRef }),
       annotations: READ_ONLY,
     },
@@ -230,7 +231,11 @@ export function registerExtraReadTools(server: McpServer): void {
           { filter: `system='${ref.id}'`, perPage: 1 },
           "read system details",
         );
-        return { system: record, details: details.items[0] ?? null };
+        const detailRecord = details.items[0];
+        return {
+          system: decodeSystem(record),
+          details: detailRecord ? slimRecord(detailRecord) : null,
+        };
       }),
   );
 

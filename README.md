@@ -10,7 +10,7 @@ Built on the same PocketBase API used by the [Beszel Raycast extension](https://
 
 | Tool | Kind | Description |
 |------|------|-------------|
-| `list_systems` | read | List monitored systems with status and metadata |
+| `list_systems` | read | List systems with status and current usage, decoded into readable fields |
 | `get_system` | read | One system (by id or name) with its hardware/OS details |
 | `list_system_details` | read | Hostname, OS, kernel, CPU, cores, memory of systems |
 | `list_containers` | read | List monitored containers |
@@ -59,6 +59,8 @@ Built on the same PocketBase API used by the [Beszel Raycast extension](https://
 | `heartbeat_test` | **write** | Send one outbound heartbeat now (admin) |
 
 All list tools support PocketBase `filter`, `sort`, and pagination; the newer ones also take `system` (id or exact name). Stats tools take `type` (`1m`, `10m`, `20m`, `120m`, `480m`) to pick one resolution.
+
+Systems and stats come back **decoded and compact** by default: Beszel stores them with short keys (`dp`, `mp`, `b`, ...), deprecated duplicates and per-core/per-interface detail, which is slow for a model to read. `list_systems`, `query_system_stats` and `query_container_stats` return readable fields such as `disk_percent` or `net_recv_mb_per_s`; pass `detail: "raw"` for the records exactly as stored. Stats default to the `1m` resolution and 60 records (the last hour). Results are minified JSON.
 
 Tools marked "from the agent" ask the agent live through the hub, so the system must be up. Some need a role: `readonly` accounts cannot create/change systems, network monitors or refresh SMART/ZFS data, and the heartbeat tools need `admin`. Beszel enforces this; the tools report its 403.
 

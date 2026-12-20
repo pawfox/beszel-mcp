@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { createAlert, deleteAlert, updateAlert, } from "./alerts-service.js";
 import { ALERT_NAMES, describeAlertTypes } from "./alert-types.js";
+import { slimList } from "./decode.js";
 import { ToolError, redact } from "./errors.js";
 import { setWebhooks } from "./webhooks.js";
 import { getWriteClient } from "./write-client.js";
@@ -42,10 +43,7 @@ export const dryRunField = z
     .describe("When true, validate and resolve everything and report what would happen, but change nothing.");
 function textResult(data) {
     return {
-        content: [
-            { type: "text", text: JSON.stringify(data, null, 2) },
-        ],
-        structuredContent: data,
+        content: [{ type: "text", text: JSON.stringify(slimList(data)) }],
     };
 }
 function errorResult(message) {

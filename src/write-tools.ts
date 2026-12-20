@@ -7,6 +7,7 @@ import {
   updateAlert,
 } from "./alerts-service.js";
 import { ALERT_NAMES, describeAlertTypes } from "./alert-types.js";
+import { slimList } from "./decode.js";
 import { ToolError, redact } from "./errors.js";
 import { setWebhooks } from "./webhooks.js";
 import { type BeszelWriteClient, getWriteClient } from "./write-client.js";
@@ -64,10 +65,7 @@ export const dryRunField = z
 
 function textResult(data: Record<string, unknown>) {
   return {
-    content: [
-      { type: "text" as const, text: JSON.stringify(data, null, 2) },
-    ],
-    structuredContent: data,
+    content: [{ type: "text" as const, text: JSON.stringify(slimList(data)) }],
   };
 }
 

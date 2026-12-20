@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { decodeContainerStats, decodeSystem, decodeSystemStats, slimList } from "./decode.js";
 import { statsType } from "./extra-read-tools.js";
 import { ensureAuthenticated, getClient, } from "./pocketbase-client.js";
 const SYSTEM_ID = /^[a-z0-9]{15}$/;
@@ -38,14 +39,19 @@ const statsPaginationSchema = {
         .int()
         .min(1)
         .max(500)
-        .default(100)
-        .describe("Number of results per page (default: 100)"),
+        .default(60)
+        .describe("Number of results per page (default: 60)"),
 };
+const detailField = z
+    .enum(["summary", "raw"])
+    .default("summary")
+    .describe('summary (default): decoded, readable values. raw: the records exactly as Beszel stores them (large, short field names).');
 function toolResult(data) {
-    const text = JSON.stringify(data, null, 2);
+    const shaped = data && typeof data === "object" && !Array.isArray(data)
+        ? slimList(data)
+        : data;
     return {
-        content: [{ type: "text", text }],
-        structuredContent: data,
+        content: [{ type: "text", text: JSON.stringify(shaped) }],
     };
 }
 async function withClient(fn) {
@@ -56,20 +62,32 @@ async function withClient(fn) {
 export function registerTools(server) {
     server.registerTool("list_systems", {
         title: "List Beszel Systems",
-        description: "List all monitored systems in Beszel with their status and metadata.",
-        inputSchema: z.object(paginationSchema),
+        description: "List monitored systems with status and current usage (CPU, memory, disk, load, temperature, uptime, agent version, container and service counts). " +
+            "Use get_system for one system's hardware details.",
+        inputSchema: z.object({ ...paginationSchema, detail: detailField }),
         annotations: {
             readOnlyHint: true,
             destructiveHint: false,
             idempotentHint: true,
             openWorldHint: true,
         },
-    }, async ({ page, per_page, filter, sort }) => toolResult(await withClient(() => getClient().getList("systems", {
-        page,
-        perPage: per_page,
-        filter,
-        sort,
-    }))));
+    }, async ({ page, per_page, filter, sort, detail }) => {
+        const result = await withClient(() => getClient().getList("systems", {
+            page,
+            perPage: per_page,
+            filter,
+            sort,
+        }));
+        if (detail === "raw") {
+            return toolResult(result);
+        }
+        return toolResult({
+            page: result.page,
+            totalItems: result.totalItems,
+            totalPages: result.totalPages,
+            items: result.items.map(decodeSystem),
+        });
+    });
     server.registerTool("list_containers", {
         title: "List Beszel Containers",
         description: "List all monitored containers running on Beszel-managed systems.",
@@ -120,14 +138,15 @@ export function registerTools(server) {
     }))));
     server.registerTool("query_system_stats", {
         title: "Query System Statistics",
-        description: "Query time-series statistics for a specific system (CPU, memory, disk, network, temperatures, GPU, load). " +
-            "Pass type to pick one resolution; without it records of every resolution are mixed.",
+        description: "Query time-series statistics for a specific system (CPU, memory, disk, disk I/O, network, load, temperature, GPU), newest first. " +
+            "type picks the resolution (default 1m = last hour); use 120m or 480m for days or weeks.",
         inputSchema: z.object({
             system_id: z
                 .string()
                 .regex(SYSTEM_ID, "must be a 15 character system id from list_systems")
                 .describe("The system ID to query statistics for"),
-            type: statsType.optional(),
+            type: statsType.default("1m"),
+            detail: detailField,
             start_time: z
                 .string()
                 .optional()
@@ -144,27 +163,38 @@ export function registerTools(server) {
             idempotentHint: true,
             openWorldHint: true,
         },
-    }, async ({ system_id, type, start_time, end_time, page, per_page }) => {
+    }, async ({ system_id, type, detail, start_time, end_time, page, per_page }) => {
         const client = getClient();
         await ensureAuthenticated(client);
-        const filters = [`system = '${system_id}'`];
-        if (type) {
-            filters.push(`type = '${type}'`);
-        }
+        const filters = [`system = '${system_id}'`, `type = '${type}'`];
         const timeFilter = client.buildTimeFilter("created", start_time, end_time);
         if (timeFilter) {
             filters.push(timeFilter);
         }
-        return toolResult(await client.getList("system_stats", {
+        const result = await client.getList("system_stats", {
             page,
             perPage: per_page,
             filter: filters.join(" && "),
             sort: "-created",
-        }));
+        });
+        if (detail === "raw") {
+            return toolResult(result);
+        }
+        return toolResult({
+            system: system_id,
+            type,
+            page: result.page,
+            totalItems: result.totalItems,
+            totalPages: result.totalPages,
+            items: result.items.map((item) => ({
+                created: item.created,
+                ...decodeSystemStats(item.stats),
+            })),
+        });
     });
     server.registerTool("query_container_stats", {
         title: "Query Container Statistics",
-        description: "Query time-series statistics (CPU %, memory MB, network bytes) of the containers of a system. " +
+        description: "Query time-series statistics (CPU %, memory MB, network MB/s) of the containers of a system, newest first. " +
             "Beszel stores one record per system and interval holding every container; pass container_id or container_name " +
             "to keep only that container in each record. With only container_id the system is looked up.",
         inputSchema: z.object({
@@ -183,7 +213,8 @@ export function registerTools(server) {
                 .max(200)
                 .optional()
                 .describe("Container name; keeps only this container in each record"),
-            type: statsType.optional(),
+            type: statsType.default("1m"),
+            detail: detailField,
             start_time: z
                 .string()
                 .optional()
@@ -200,7 +231,7 @@ export function registerTools(server) {
             idempotentHint: true,
             openWorldHint: true,
         },
-    }, async ({ system_id, container_id, container_name, type, start_time, end_time, page, per_page, }) => {
+    }, async ({ system_id, container_id, container_name, type, detail, start_time, end_time, page, per_page, }) => {
         const client = getClient();
         await ensureAuthenticated(client);
         let systemId = system_id;
@@ -220,10 +251,7 @@ export function registerTools(server) {
         if (!systemId) {
             throw new Error("Pass system_id, or container_id to look the system up.");
         }
-        const filters = [`system = '${systemId}'`];
-        if (type) {
-            filters.push(`type = '${type}'`);
-        }
+        const filters = [`system = '${systemId}'`, `type = '${type}'`];
         const timeFilter = client.buildTimeFilter("created", start_time, end_time);
         if (timeFilter) {
             filters.push(timeFilter);
@@ -242,6 +270,20 @@ export function registerTools(server) {
                     : item.stats,
             }));
         }
-        return toolResult({ container: name ?? null, ...result });
+        if (detail === "raw") {
+            return toolResult({ container: name ?? null, ...result });
+        }
+        return toolResult({
+            system: systemId,
+            container: name ?? null,
+            type,
+            page: result.page,
+            totalItems: result.totalItems,
+            totalPages: result.totalPages,
+            items: result.items.map((item) => ({
+                created: item.created,
+                containers: decodeContainerStats(item.stats),
+            })),
+        });
     });
 }

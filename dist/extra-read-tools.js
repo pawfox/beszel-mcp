@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { resolveSystem } from "./alerts-service.js";
+import { decodeSystem, slimRecord } from "./decode.js";
 import { ToolError } from "./errors.js";
 import { heartbeatStatus } from "./manage-service.js";
 import { getNotificationSettings } from "./notifications.js";
@@ -143,7 +144,7 @@ export function registerExtraReadTools(server) {
     }));
     server.registerTool("get_system", {
         title: "Get Beszel System",
-        description: "Full record of one system (status, agent info, current usage) together with its hardware and OS details.",
+        description: "One system's status and current usage (decoded) together with its hardware and OS details.",
         inputSchema: z.object({ system: systemRef }),
         annotations: READ_ONLY,
     }, ({ system }) => guarded([], async (client) => {
@@ -151,7 +152,11 @@ export function registerExtraReadTools(server) {
         const ref = await resolveSystem(client, system);
         const record = await client.view("systems", ref.id, "read the system");
         const details = await client.list("system_details", { filter: `system='${ref.id}'`, perPage: 1 }, "read system details");
-        return { system: record, details: details.items[0] ?? null };
+        const detailRecord = details.items[0];
+        return {
+            system: decodeSystem(record),
+            details: detailRecord ? slimRecord(detailRecord) : null,
+        };
     }));
     registerCollectionList(server, "list_system_details", "system_details", "List Beszel System Details", "Hardware and OS details of systems: hostname, OS, kernel, CPU model, cores, threads, memory, architecture.");
     registerCollectionList(server, "list_systemd_services", "systemd_services", "List Beszel systemd Services", "systemd services monitored on systems with their state (0 active, 1 inactive, 2 failed, 3 activating, 4 deactivating, 5 reloading), sub state (0 dead, 1 running, 2 exited, 3 failed, 4 unknown), CPU and memory.", "name");
